@@ -286,6 +286,24 @@ fn repair_round(text : String, current : Int) -> (String, Int, FixStep)? {
 }
 
 ///|
+/// Whether the text already carries a replacement character.
+///
+/// U+FFFD is not a character the file chose; it is the mark a decoder leaves
+/// where bytes were lost.  A repair round that "fixes" it is not recovering
+/// anything: encoding U+FFFD to GB18030 and reading it back spells it 锟斤拷,
+/// which scores better because the noise is gone, and the file is rewritten
+/// with text nobody wrote.  Since the lost bytes cannot come back, the only
+/// honest answer is to leave the text alone.
+fn has_replacement(text : String) -> Bool {
+  for ch in text {
+    if ch.to_int() == 0xFFFD {
+      return true
+    }
+  }
+  false
+}
+
+///|
 /// Undo as much mojibake as can be undone, one layer at a time.
 ///
 /// `before` and `after` are text-likeness scores in 0..100, so a caller can
@@ -293,8 +311,11 @@ fn repair_round(text : String, current : Int) -> (String, Int, FixStep)? {
 pub fn repair(text : String) -> FixResult {
   let steps : Array[FixStep] = []
   let mut current = text
-  let mut current_score = text_score(current, 0)
+  let mut current_score = text_score(text, 0)
   let before = current_score
+  if has_replacement(text) {
+    return { text, steps, before, after: before }
+  }
   let mut round = 0
   while round < REPAIR_MAX_ROUNDS {
     let attempt = repair_round(current, current_score)
@@ -325,17 +346,42 @@ pub fn repair(text : String) -> FixResult {
 /// UTF-8 Chinese decode to a plausible string that is still wrong.
 pub fn repair_auto(bytes : Bytes) -> AutoFix {
   let probe = decode(bytes, Charset::Utf8)
+  // "UTF-8 decodes cleanly" is not the same as "the file is UTF-8".  BOM-less
+  // UTF-16 holding ASCII is a run of `41 00 42 00`, and every one of those
+  // bytes is legal UTF-8 (a letter followed by NUL), so the probe succeeds and
+  // the file was left as UTF-16 while `scan` reported it as utf-16le.  When
+  // detection is confident about a wide encoding, that wins: detection only
+  // claims UTF-16/32 without a BOM when it is the only reading that explains
+  // the bytes.
   let charset = if probe.errors() == 0 {
-    Charset::Utf8
+    match detect_charset(bytes) {
+      Some(wide) =>
+        if wide == Charset::Utf16Le ||
+          wide == Charset::Utf16Be ||
+          wide == Charset::Utf32Le ||
+          wide == Charset::Utf32Be {
+          wide
+        } else {
+          Charset::Utf8
+        }
+      None => Charset::Utf8
+    }
   } else {
     detect_charset_or(bytes, Charset::Utf8)
   }
-  let text = if charset == Charset::Utf8 {
-    probe.text()
+  let decoded = if charset == Charset::Utf8 {
+    probe
   } else {
-    decode(bytes, charset).text()
+    decode(bytes, charset)
   }
-  { charset, result: repair(text) }
+  // A reading that had to drop bytes cannot be written back: the file would
+  // lose them, and the loss would be invisible because the result is still
+  // valid UTF-8.  Such a file is reported, but `changed()` stays false.
+  {
+    charset,
+    lossless: decoded.errors() == 0,
+    result: repair(decoded.text()),
+  }
 }
 
 ///|

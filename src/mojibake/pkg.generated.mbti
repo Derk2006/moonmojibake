@@ -59,10 +59,12 @@ pub fn was_repaired(FixResult) -> Bool
 // Types and methods
 pub struct AutoFix {
   charset : Charset
+  lossless : Bool
   result : FixResult
 }
 pub fn AutoFix::changed(Self) -> Bool
 pub fn AutoFix::charset(Self) -> Charset
+pub fn AutoFix::lossless(Self) -> Bool
 pub fn AutoFix::result(Self) -> FixResult
 pub fn AutoFix::text(Self) -> String
 

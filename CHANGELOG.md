@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.7.2 — 2026-12-04
+
+Three defects in what `fix` does to a directory. Two of them destroyed data, and
+the third left files in the encoding the command exists to remove.
+
+### Fixed
+
+- **A UTF-16 file was skipped as "already UTF-8".** `repair_auto` took "the
+  UTF-8 decoder reported no errors" as proof that the file was UTF-8. BOM-less
+  UTF-16 holding ASCII is `68 00 65 00 …`, and every one of those bytes is
+  legal UTF-8 — a letter followed by NUL — so the test passed, repair found
+  nothing to do, `changed()` was false, and the file was left as UTF-16 while
+  `scan` reported it as `utf-16le`. Detection is now consulted first for the
+  wide encodings; it only claims BOM-less UTF-16 when that is the only reading
+  that explains the bytes.
+- **Short BOM-less UTF-16LE was labelled UTF-16BE.** The halving rule was not
+  enough to settle endianness: `hello` scores 55 as LE, while the same bytes
+  read as BE give 栀攀氀氀漀 and score 62, because the frequency tables like the
+  Han characters. With the skip above removed, that wrong reading would have
+  been written back. A zero high byte in every other unit now decides the
+  endianness instead of the score.
+- **Valid UTF-8 containing U+FFFD was treated as unreadable and rewritten.**
+  `decode_utf8` counted the U+FFFD characters in the decoded text and called
+  them errors, which cannot distinguish a character that was in the file from
+  one the decoder inserted. `EF BF BD` was therefore reported as broken,
+  detection guessed `gb18030` or `euc-jp`, and `fix --write` replaced the
+  characters with 锟斤拷 / 鐃緒申. UTF-8 validity is now checked against the byte
+  stream (RFC 3629), where `EF BF BD` is a well-formed sequence.
+- **`repair` no longer reinterprets U+FFFD.** Encoding it to GB18030 and
+  reading it back scores better because the noise disappears, but nothing is
+  recovered: the bytes it stands for are gone. Text carrying a replacement
+  character is left alone.
+- **A lossy reading is reported but never written.** When the chosen code page
+  cannot consume every byte, writing the decoded text would drop them without a
+  trace. `AutoFix::lossless()` exposes the distinction and `changed()` is false
+  for such a file, so `fix` reports it and leaves the original bytes intact.
+
+### Verification
+
+- 89 tests × 4 targets; e2e 303/303; byte space 2 351 159/2 351 159; accuracy
+  31/31 top-1.
+- Reproduced against the 0.7.1 binary on a directory of five files: it left the
+  BOM-less UTF-16 file at 32 bytes of UTF-16 and rewrote three UTF-8 files that
+  contained U+FFFD (48 → 72 bytes, 24 → 36 bytes, 30 → 36 bytes). With this
+  version the UTF-16 files become UTF-8 and the three U+FFFD files are
+  byte-identical before and after.
+
 ## 0.7.1 — 2026-11-18
 
 Closes Issue #2. `detect` decoded all thirteen code pages in full and then

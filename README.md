@@ -218,6 +218,21 @@ files are counted and left alone — a PNG passing through a text decoder produc
 replacement characters, and a repair that "succeeds" on one must not be allowed
 to touch it.
 
+Two more cases are refused rather than guessed at, because writing either one
+would lose data:
+
+- **A reading that does not consume every byte is reported but not written.**
+  If the best code page leaves a byte unread, the decoded text has no room for
+  it; the file is listed with its charset and left untouched.
+- **Text that already contains U+FFFD is not repaired.** The replacement
+  character marks bytes a decoder could not read. Encoding it to GB18030 and
+  reading it back spells it 锟斤拷, which scores better without recovering
+  anything, so `repair` returns the text unchanged.
+
+UTF-16 and UTF-32 are converted like any other encoding, BOM or not — including
+BOM-less UTF-16 whose bytes happen to be valid UTF-8 as well (`68 00 65 00`
+decodes as `h`, NUL, `e`, NUL).
+
 A second run finds nothing to do, which is the property that makes this safe to
 put in a loop.
 
@@ -454,7 +469,8 @@ at the wrong character" instead of "does the sample happen to pass".
   stream whose half-decoded text is a plausible mix of scripts can still lose
   to a single-byte reading. UTF-16 with a BOM is detected exactly.
 - Healing is bounded by information loss. Once a byte became U+FFFD, the
-  original is gone.
+  original is gone, and `repair` refuses to reinterpret the character rather
+  than invent one.
 
 ## Upstream
 

@@ -282,11 +282,26 @@ pub fn detect(bytes : Bytes) -> Array[Detection] {
         score = 100
       }
     }
-    if charset == Charset::Utf16Le && !wide.utf16_le {
-      score = score / 2
+    // `41 00 42 00` is not an ambiguous stream: every other byte is zero,
+    // which is what little-endian ASCII looks like and what big-endian ASCII
+    // cannot look like. Halving was not enough to settle it — "hello" as LE
+    // scores 55 while 栀攀氀氀漀 scores 62 as BE, because the frequency tables
+    // like the Han characters — so the pattern decides instead of the score.
+    // Without this, a short BOM-less LE file was converted to BE and written
+    // back as CJK.
+    if charset == Charset::Utf16Le {
+      if wide.utf16_le && !wide.utf16_be {
+        score = 100
+      } else if !wide.utf16_le {
+        score = score / 2
+      }
     }
-    if charset == Charset::Utf16Be && !wide.utf16_be {
-      score = score / 2
+    if charset == Charset::Utf16Be {
+      if wide.utf16_be && !wide.utf16_le {
+        score = 100
+      } else if !wide.utf16_be {
+        score = score / 2
+      }
     }
     if charset == Charset::Utf32Le && !wide.utf32_le {
       score = score / 2

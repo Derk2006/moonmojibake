@@ -366,6 +366,9 @@ pub fn FixResult::after(self : FixResult) -> Int {
 /// was used, and what repair managed to undo from there.
 pub struct AutoFix {
   charset : Charset
+  /// True when the chosen reading consumed every byte. A lossy reading cannot
+  /// be written back without destroying the bytes it could not represent.
+  lossless : Bool
   result : FixResult
 }
 
@@ -385,8 +388,16 @@ pub fn AutoFix::text(self : AutoFix) -> String {
 }
 
 ///|
+/// `true` when the reading recovered the file without dropping any byte.
+pub fn AutoFix::lossless(self : AutoFix) -> Bool {
+  self.lossless
+}
+
+///|
 /// `true` when writing the result back would change the file: either the bytes
-/// were not UTF-8 to begin with, or a layer of mojibake was peeled off.
+/// were not UTF-8 to begin with, or a layer of mojibake was peeled off — and
+/// only when the reading kept every byte. A lossy reading is reported but
+/// never written, because the bytes it could not represent would be gone.
 pub fn AutoFix::changed(self : AutoFix) -> Bool {
-  self.charset != Charset::Utf8 || self.result.steps.length() > 0
+  self.lossless && (self.charset != Charset::Utf8 || self.result.steps.length() > 0)
 }

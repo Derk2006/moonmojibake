@@ -443,6 +443,72 @@ test "@mojibake.repair_auto trusts clean utf-8" {
 }
 
 ///|
+test "a file that really contains U+FFFD is still valid UTF-8" {
+  // EF BF BD is a well-formed sequence. Counting the character instead of
+  // validating the bytes reported this file as unreadable, detection then
+  // guessed a code page (gb18030 / euc-jp) and `fix --write` replaced the
+  // characters with 锟斤拷 — the file was destroyed to "repair" it.
+  let bytes = b"\xe4\xb8\xad\xe6\x96\x87\xef\xbf\xbd"
+  let decoded = @mojibake.decode(bytes, @mojibake.Charset::Utf8)
+  assert_eq(decoded.errors(), 0)
+  assert_eq(decoded.text(), "中文\u{FFFD}")
+  let fixed = @mojibake.repair_auto(bytes)
+  assert_eq(fixed.charset(), @mojibake.Charset::Utf8)
+  assert_eq(fixed.text(), "中文\u{FFFD}")
+  assert_true(!fixed.changed())
+}
+
+///|
+test "a replacement character is not repaired into something else" {
+  // Encoding U+FFFD to GB18030 spells it 锟斤拷, which scores higher because
+  // the noise is gone. That is invention: the bytes it stands for are lost.
+  let result = @mojibake.repair("中文\u{FFFD}\u{FFFD}结束")
+  assert_eq(result.steps().length(), 0)
+  assert_eq(result.text(), "中文\u{FFFD}\u{FFFD}结束")
+  assert_eq(result.before(), result.after())
+}
+
+///|
+test "the utf-8 validator rejects what decode_lossy would paper over" {
+  let cases : Array[(Bytes, Int)] = [
+    (b"\xff", 1), // no such lead byte
+    (b"\xc0\xaf", 2), // overlong two-byte form
+    (b"\xed\xa0\x80", 3), // a surrogate, which UTF-8 must not carry
+    (b"\xf0\x8f\x80\x80", 4), // overlong four-byte form
+    (b"\xe4\xb8", 2), // truncated three-byte sequence
+  ]
+  for case in cases {
+    let (bytes, expected) = case
+    assert_eq(@mojibake.decode(bytes, @mojibake.Charset::Utf8).errors(), expected)
+  }
+}
+
+///|
+test "bom-less utf-16 holding ascii is converted, not skipped" {
+  // `41 00 42 00` decodes cleanly as UTF-8 — a letter, a NUL, a letter — so
+  // the probe said "already UTF-8" and the file stayed UTF-16 while `scan`
+  // reported it as utf-16le. Detection is the tie-breaker.
+  let bytes = b"\x68\x00\x65\x00\x6c\x00\x6c\x00\x6f\x00"
+  let fixed = @mojibake.repair_auto(bytes)
+  assert_eq(fixed.charset(), @mojibake.Charset::Utf16Le)
+  assert_eq(fixed.text(), "hello")
+  assert_true(fixed.changed())
+}
+
+///|
+test "a lossy reading is reported but never written" {
+  // GBK 中文 followed by a dangling lead byte. The best reading still cannot
+  // consume that byte, so it would be dropped; writing the result would lose
+  // it silently, because the output is valid UTF-8 either way.
+  let bytes = b"\xd6\xd0\xce\xc4\x81"
+  let fixed = @mojibake.repair_auto(bytes)
+  assert_eq(fixed.charset(), @mojibake.Charset::Gbk)
+  assert_true(fixed.text().has_prefix("中文"))
+  assert_true(!fixed.lossless())
+  assert_true(!fixed.changed())
+}
+
+///|
 test "@mojibake.repair_auto reads gbk bytes as gbk" {
   let bytes = b"\xd6\xd0\xce\xc4\xb2\xe2\xca\xd4"
   let fixed = @mojibake.repair_auto(bytes)

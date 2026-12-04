@@ -167,9 +167,95 @@ fn count_lossy(text : String) -> (Int, Int) {
 }
 
 ///|
+/// Whether `byte` is a UTF-8 continuation byte.
+fn is_utf8_continuation(byte : Int) -> Bool {
+  byte >= 0x80 && byte <= 0xBF
+}
+
+///|
+/// How many bytes the UTF-8 sequence at `at` occupies, or 0 when the bytes
+/// there are not a legal sequence (RFC 3629).
+///
+/// This looks at the bytes, not at the decoded text.  `decode_lossy` writes a
+/// U+FFFD both for a byte it could not read *and* for a U+FFFD that was in the
+/// file, so counting the character cannot tell those apart — and a file that
+/// legitimately contains the replacement character was being reported as
+/// unreadable.  Validating the byte stream separates the two cases: EF BF BD
+/// is a well-formed sequence whose character happens to be U+FFFD.
+fn utf8_sequence_length(bytes : Bytes, at : Int) -> Int {
+  let first = bytes[at].to_int()
+  let rest = bytes.length() - at
+  if first < 0x80 {
+    return 1
+  }
+  if first < 0xC2 || first > 0xF4 {
+    // Continuation bytes with no lead, overlong two-byte forms (C0, C1) and
+    // the five- and six-byte forms RFC 3629 retired.
+    return 0
+  }
+  if first <= 0xDF {
+    if rest >= 2 && is_utf8_continuation(bytes[at + 1].to_int()) {
+      return 2
+    }
+    return 0
+  }
+  if first <= 0xEF {
+    if rest < 3 || !is_utf8_continuation(bytes[at + 2].to_int()) {
+      return 0
+    }
+    let second = bytes[at + 1].to_int()
+    if first == 0xE0 {
+      // E0 A0..BF: below A0 the sequence is an overlong form.
+      return if second >= 0xA0 && second <= 0xBF { 3 } else { 0 }
+    }
+    if first == 0xED {
+      // ED 80..9F: above 9F are the surrogates, which UTF-8 must not carry.
+      return if second >= 0x80 && second <= 0x9F { 3 } else { 0 }
+    }
+    return if is_utf8_continuation(second) { 3 } else { 0 }
+  }
+  if rest < 4 || !is_utf8_continuation(bytes[at + 3].to_int()) {
+    return 0
+  }
+  let second = bytes[at + 1].to_int()
+  if !is_utf8_continuation(bytes[at + 2].to_int()) {
+    return 0
+  }
+  if first == 0xF0 {
+    // F0 90..BF: below 90 is an overlong form.
+    return if second >= 0x90 && second <= 0xBF { 4 } else { 0 }
+  }
+  if first == 0xF4 {
+    // F4 80..8F: above 8F is past U+10FFFF.
+    return if second >= 0x80 && second <= 0x8F { 4 } else { 0 }
+  }
+  return if is_utf8_continuation(second) { 4 } else { 0 }
+}
+
+///|
+/// Count the byte sequences UTF-8 cannot read.
+fn utf8_error_count(bytes : Bytes) -> Int {
+  let mut errors = 0
+  let mut at = 0
+  while at < bytes.length() {
+    let width = utf8_sequence_length(bytes, at)
+    if width == 0 {
+      errors = errors + 1
+      at = at + 1
+    } else {
+      at = at + width
+    }
+  }
+  errors
+}
+
+///|
 fn decode_utf8(bytes : Bytes) -> Decoded {
+  // `ignore_bom` keeps a leading EF BB BF out of the text; it is a signature,
+  // not content, and every other instance of EF BB BF is still U+FFFD.
   let text = @utf8.decode_lossy(bytes, ignore_bom=true)
-  let (errors, chars) = count_lossy(text)
+  let errors = utf8_error_count(bytes)
+  let (_, chars) = count_lossy(text)
   { text: text, errors: errors, chars: chars }
 }
 
